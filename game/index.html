@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lunaria — Moonlit Rooftop Garden</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; padding: 0; background: #0b1030; height: 100%; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  #wrap { width: 1280px; height: 800px; position: relative; }
+  canvas { display: block; width: 1280px; height: 800px; background: #0b1030;
+           image-rendering: auto; cursor: crosshair; }
+  #hint { position: absolute; left: 0; right: 0; bottom: 2px; text-align: center;
+          color: #8f97c9; font: 11px/1.2 system-ui, sans-serif; letter-spacing: .04em;
+          pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="1280" height="800"></canvas>
+  <div id="hint">LUNARIA &middot; plant &middot; water &middot; harvest under the moon</div>
+</div>
+<script src="game.js"></script>
+</body>
+</html>
