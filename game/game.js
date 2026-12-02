@@ -1,8 +1,11 @@
 'use strict';
 /* LUNARIA — Moonlit Rooftop Garden.
    A rooftop gardener tends moonlit beds through a 28-day season: plant seeds,
-   water them, harvest ripe crops, squash aphid swarms, and chase harvest combos
-   before the season ends. Canvas 2D, no assets, no network. */
+   water them, harvest ripe crops, fill daily Moon Market orders for bonus coins,
+   shield crops with aphid spray, clear withered beds to replant them, and chase
+   harvest combos — while the four seasons change the rules (Summer grows fast
+   but dries beds out, Autumn swarms aphids, Winter slows everything down).
+   Canvas 2D, no assets, no network. */
 const cv = document.getElementById('game');
 const ctx = cv.getContext('2d');
 const W = 1280, H = 800;
@@ -25,10 +28,10 @@ const CROPS = {
 };
 const CROP_KEYS = ['moonpetal', 'sunberry', 'starcarrot'];
 const SEASONS = [
-  { name: 'SPRING', color: '#7ed07a', sky: '#1b2a52' },
-  { name: 'SUMMER', color: '#ffd23e', sky: '#14224e' },
-  { name: 'AUTUMN', color: '#ff9f1c', sky: '#1c2340' },
-  { name: 'WINTER', color: '#9fd8ff', sky: '#0e1838' },
+  { name: 'SPRING', color: '#7ed07a', sky: '#1b2a52', grow: 1.0, drain: 1.0, pest: 1.0, blurb: 'steady growth' },
+  { name: 'SUMMER', color: '#ffd23e', sky: '#14224e', grow: 1.3, drain: 1.6, pest: 1.0, blurb: 'grows 30% faster, beds dry out fast' },
+  { name: 'AUTUMN', color: '#ff9f1c', sky: '#1c2340', grow: 1.0, drain: 1.0, pest: 0.6, blurb: 'aphids swarm more often' },
+  { name: 'WINTER', color: '#9fd8ff', sky: '#0e1838', grow: 0.7, drain: 0.8, pest: 1.3, blurb: 'slow growth, beds stay wet longer' },
 ];
 const WEATHERS = ['Sunny', 'Rain', 'Cloudy'];
 const DAY_LEN = 24;          // seconds per day in live play
@@ -56,6 +59,10 @@ function freshState() {
     selSeed: 'moonpetal',
     tool: 'water',              // plant | water | spray
     combo: 0, bestCombo: 0, comboT: 0,
+    orders: [],             // Moon Market orders: {crop, need, have, reward, done}
+    ordersDone: 0,
+    dayHarvested: 0,        // crops harvested today
+    dayCoins: 0,            // coins earned today (harvests + order bonuses)
     plots: [],
     pestT: 9,                   // seconds until the next aphid swarm
     rainDrops: [],
@@ -69,10 +76,37 @@ function freshState() {
     squashed: 0,
   };
 }
-function newPlot() { return { crop: null, p: 0, water: 0, pest: false, withered: false, flash: 0, pestT: 0 }; }
+function newPlot() { return { crop: null, p: 0, water: 0, pest: false, withered: false, flash: 0, pestT: 0, prot: 0 }; }
 function seasonOf(day) { return SEASONS[Math.min(3, Math.floor((day - 1) / 7))]; }
 function stageOf(plot) { return plot.crop ? Math.min(4, Math.floor(plot.p * 5)) : -1; }
 function isReady(plot) { return plot.crop && plot.p >= 1 && !plot.withered; }
+
+/* ---------- Moon Market orders: daily harvest goals that pay bonus coins ---------- */
+function newOrder() {
+  const key = CROP_KEYS[Math.floor(S.rng() * 3)];
+  const need = 2 + Math.floor(S.rng() * 3); // 2..4 crops
+  const reward = need * CROPS[key].sell + 8 + Math.floor(S.rng() * 10);
+  return { crop: key, need, have: 0, reward, done: false };
+}
+function rollOrders() { S.orders = [newOrder(), newOrder()]; }
+function trackHarvest(key, value) {
+  S.dayHarvested++;
+  S.dayCoins += value;
+  for (const o of S.orders) {
+    if (o.done || o.crop !== key) continue;
+    o.have++;
+    if (o.have >= o.need) {
+      o.done = true;
+      S.ordersDone++;
+      S.coins += o.reward;
+      S.points += o.reward;
+      S.dayCoins += o.reward;
+      say('Moon Market order complete! +' + o.reward + ' coins.');
+      blip(880, 0.15, 'triangle', 0.07);
+      setTimeout(() => blip(1174, 0.2, 'triangle', 0.07), 120);
+    }
+  }
+}
 
 /* ---------- sound (tiny WebAudio blips, guarded) ---------- */
 let AC = null;
@@ -131,6 +165,7 @@ function applyShot(shot) {
     S.day = 1; S.weather = 'Sunny';
     S.plots = presetGarden(PLAY_GARDEN);
     S.coins = 30; S.points = 0;
+    rollOrders();
   } else if (shot === 'play') {
     S.screen = 'play';
     S.day = 9; S.weather = 'Sunny';
@@ -140,6 +175,11 @@ function applyShot(shot) {
     S.seeds = { moonpetal: 6, sunberry: 4, starcarrot: 2 };
     S.selSeed = 'sunberry'; S.tool = 'water';
     S.msg = 'Sunberry is ready! Click a glowing bed to harvest.';
+    S.orders = [
+      { crop: 'sunberry', need: 3, have: 2, reward: 68, done: false },
+      { crop: 'moonpetal', need: 4, have: 4, reward: 56, done: true },
+    ];
+    S.ordersDone = 1;
   } else if (shot === 'pest') {
     S.screen = 'play';
     S.day = 15; S.weather = 'Cloudy';
@@ -149,6 +189,10 @@ function applyShot(shot) {
     S.seeds = { moonpetal: 4, sunberry: 3, starcarrot: 1 };
     S.selSeed = 'moonpetal'; S.tool = 'water';
     S.withered = 1; S.squashed = 7;
+    S.orders = [
+      { crop: 'moonpetal', need: 3, have: 1, reward: 44, done: false },
+      { crop: 'starcarrot', need: 2, have: 0, reward: 76, done: false },
+    ];
     S.msg = 'Aphid swarm! Click the bugs to squash them.';
   } else if (shot === 'end') {
     S.screen = 'end';
@@ -158,6 +202,11 @@ function applyShot(shot) {
     S.harvestCount = { moonpetal: 22, sunberry: 13, starcarrot: 6 };
     S.seeds = { moonpetal: 2, sunberry: 1, starcarrot: 0 };
     S.withered = 2; S.squashed = 11;
+    S.orders = [
+      { crop: 'sunberry', need: 3, have: 3, reward: 68, done: true },
+      { crop: 'starcarrot', need: 2, have: 2, reward: 76, done: true },
+    ];
+    S.ordersDone = 4;
   }
 }
 
@@ -207,6 +256,7 @@ function harvest(i) {
   if (S.combo >= 3) value += (S.combo - 2) * 2;   // combo bonus
   S.coins += value; S.points += value; S.harvested++;
   S.harvestCount[p.crop]++;
+  trackHarvest(p.crop, value);
   say('Harvested ' + c.name + ' +' + value + ' coins' + (S.combo >= 2 ? '  — COMBO x' + S.combo + '!' : ''));
   blip(660 + S.combo * 60, 0.14, 'triangle', 0.07);
   S.plots[i] = newPlot();
@@ -232,11 +282,25 @@ function buySeed(key) {
 }
 function applyTool(i) {
   const p = S.plots[i];
+  if (p.withered) { clearWithered(i); return; }
   if (p.pest) { squash(i); return; }
   if (isReady(p)) { harvest(i); return; }
   if (S.tool === 'plant') plant(i);
   else if (S.tool === 'water') water(i);
-  else if (S.tool === 'spray') { if (p.crop) { p.water = 1; say('Sprayed and watered the bed.'); } }
+  else if (S.tool === 'spray') spray(i);
+}
+function spray(i) {
+  const p = S.plots[i];
+  if (!p.crop) { say('Spray shields a planted crop from aphids for 15s.'); return; }
+  p.prot = 15; p.flash = 0.4;
+  blip(440, 0.1, 'sine', 0.05);
+  say(CROPS[p.crop].name + ' shielded from aphids for 15s.');
+}
+function clearWithered(i) {
+  S.plots[i] = newPlot();
+  S.plots[i].flash = 0.6;
+  blip(330, 0.1, 'triangle', 0.05);
+  say('Cleared the withered bed — ready to plant again.');
 }
 function startGame() {
   S = freshState();
@@ -244,6 +308,7 @@ function startGame() {
   S.plots = [];
   for (let i = 0; i < 24; i++) S.plots.push(newPlot());
   rollWeather();
+  rollOrders();
   say('Day 1 — Spring. Plant a seed, then water it!');
 }
 function rollWeather() {
@@ -269,22 +334,23 @@ function update(dt) {
   for (const p of S.plots) {
     if (p.flash > 0) p.flash -= dt;
     if (!p.crop || p.withered) continue;
+    if (p.prot > 0) p.prot -= dt;
     if (p.water > 0) {
-      p.water = Math.max(0, p.water - dt / 30);
-      const speed = S.weather === 'Rain' ? 1.25 : 1;
+      p.water = Math.max(0, p.water - (dt / 30) * seasonOf(S.day).drain);
+      const speed = (S.weather === 'Rain' ? 1.25 : 1) * seasonOf(S.day).grow;
       p.p = Math.min(1, p.p + (dt / CROPS[p.crop].grow) * speed);
     } else {
       p.p = Math.min(1, p.p + (dt / CROPS[p.crop].grow) * 0.15); // parched crawl
     }
     if (p.pest) {
       p.pestT += dt;
-      if (p.pestT > 20) { p.withered = true; p.pest = false; S.withered++; say('A crop withered under the aphids!'); blip(110, 0.3, 'sawtooth', 0.05); }
+      if (p.pestT > 20) { p.withered = true; p.pest = false; S.withered++; say('A crop withered under the aphids! Click the bed to clear it.'); blip(110, 0.3, 'sawtooth', 0.05); }
     }
   }
   S.pestT -= dt;
   if (S.pestT <= 0) {
-    S.pestT = 8 + S.rng() * 10;
-    const candidates = S.plots.map((p, i) => ({ p, i })).filter(o => o.p.crop && !o.p.withered && !o.p.pest && stageOf(o.p) >= 2);
+    S.pestT = (8 + S.rng() * 10) * seasonOf(S.day).pest;
+    const candidates = S.plots.map((p, i) => ({ p, i })).filter(o => o.p.crop && !o.p.withered && !o.p.pest && o.p.prot <= 0 && stageOf(o.p) >= 2);
     if (candidates.length > 0) {
       const pick = candidates[Math.floor(S.rng() * candidates.length)];
       pick.p.pest = true; pick.p.pestT = 0;
@@ -296,10 +362,13 @@ function update(dt) {
   if (S.dayT >= DAY_LEN) {
     S.dayT = 0;
     if (S.day >= 28) { endSeason(); return; }
+    const prevH = S.dayHarvested, prevC = S.dayCoins;
+    S.dayHarvested = 0; S.dayCoins = 0;
     S.day++;
     rollWeather();
-    if (S.day % 7 === 1) say('A new season begins: ' + seasonOf(S.day).name + '! Days get richer.');
-    else say('Day ' + S.day + ' — ' + seasonOf(S.day).name + '. ' + S.weather + '.');
+    rollOrders();
+    if (S.day % 7 === 1) say('New season: ' + seasonOf(S.day).name + ' — ' + seasonOf(S.day).blurb + '. Fresh market orders!');
+    else say('Day ' + S.day + ' — ' + seasonOf(S.day).name + '. Yesterday: ' + prevH + ' harvested, +' + prevC + ' coins. New orders!');
   }
 }
 
@@ -590,7 +659,7 @@ function drawLeftPanel() {
     ctx.beginPath(); ctx.arc(LEFT.x + 46, 588, 8, 0, Math.PI * 2); ctx.fill();
   } else {
     label('APHID SPRAY', LEFT.x + 110, 582, 13, '#ff9f9f', 'left', 800);
-    label('click a bug', LEFT.x + 110, 602, 10, '#9fb0e8', 'left', 500);
+    label('shield a crop · clear withered', LEFT.x + 110, 602, 10, '#9fb0e8', 'left', 500);
     ctx.fillStyle = '#ff9f9f';
     ctx.beginPath(); ctx.arc(LEFT.x + 46, 588, 18, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#fff';
@@ -653,6 +722,11 @@ function drawGarden() {
       ctx.beginPath(); ctx.arc(px + 10, py - 14, 10, 0, Math.PI * 2); ctx.fill();
       label('!', px + 10, py - 10, 13, '#fff', 'center', 800);
     }
+    if (p.prot > 0 && p.crop && !p.withered) {
+      ctx.strokeStyle = 'rgba(127,231,220,0.95)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(r.x + r.w - 26, r.y + 40, 11, 0, Math.PI * 2); ctx.stroke();
+      label('◈', r.x + r.w - 26, r.y + 44, 12, '#7fe7dc', 'center', 800);
+    }
   }
 }
 function drawRightPanel() {
@@ -688,12 +762,21 @@ function drawRightPanel() {
   });
   const wy = hy + 12 + 3 * 34 + 18;
   label('WEATHER', RIGHT.x + 14, wy, 15, '#ffe9a8', 'left', 800);
-  label(S.weather + (S.weather === 'Rain' ? ' — free watering!' : S.weather === 'Sunny' ? ' — crops thirst faster' : ' — steady growth'), RIGHT.x + 14, wy + 22, 12, '#9fb0e8', 'left', 600);
-  label('APHIDS SQUASHED  ' + S.squashed + '     WITHERED  ' + S.withered, RIGHT.x + 14, wy + 48, 12, '#eef1ff', 'left', 700);
-  label('BEST COMBO  x' + S.bestCombo, RIGHT.x + 14, wy + 70, 12, '#ff9f9f', 'left', 700);
-  label('Tip: harvest 3+ in a row within 6s', RIGHT.x + 14, wy + 96, 11, '#8f97c9', 'left', 500);
-  label('for bonus coins. Rare Starcarrots', RIGHT.x + 14, wy + 112, 11, '#8f97c9', 'left', 500);
-  label('sell for 34 coins each.', RIGHT.x + 14, wy + 128, 11, '#8f97c9', 'left', 500);
+  label(S.weather + (S.weather === 'Rain' ? ' — free watering!' : ''), RIGHT.x + 14, wy + 22, 12, '#9fb0e8', 'left', 600);
+  label(s.name + ': ' + s.blurb, RIGHT.x + 14, wy + 40, 12, s.color, 'left', 600);
+  label('APHIDS SQUASHED  ' + S.squashed + '     WITHERED  ' + S.withered, RIGHT.x + 14, wy + 62, 12, '#eef1ff', 'left', 700);
+  label('BEST COMBO  x' + S.bestCombo + '     ORDERS DONE  ' + S.ordersDone, RIGHT.x + 14, wy + 84, 12, '#ff9f9f', 'left', 700);
+  label('MOON MARKET ORDERS — fresh each day', RIGHT.x + 14, wy + 108, 13, '#ffe9a8', 'left', 800);
+  S.orders.forEach((o, k) => {
+    const c = CROPS[o.crop];
+    const y = wy + 122 + k * 28;
+    ctx.fillStyle = o.done ? 'rgba(126,208,122,0.22)' : 'rgba(255,255,255,0.06)';
+    rr(RIGHT.x + 14, y, RIGHT.w - 28, 26, 8); ctx.fill();
+    ctx.fillStyle = c.bloom;
+    ctx.beginPath(); ctx.arc(RIGHT.x + 32, y + 13, 7, 0, Math.PI * 2); ctx.fill();
+    label(c.name + '  ' + o.have + '/' + o.need, RIGHT.x + 48, y + 18, 13, '#eef1ff', 'left', 700);
+    label(o.done ? 'DONE ✓' : '+' + o.reward + ' coins', RIGHT.x + RIGHT.w - 26, y + 18, 13, o.done ? '#7ed07a' : '#ffd23e', 'right', 700);
+  });
 }
 function drawBottom() {
   panel(12, 648, 1256, 60, 'rgba(8,12,38,0.88)');
@@ -707,7 +790,7 @@ function drawTitle() {
   label('LUNARIA', W / 2, 250, 84, '#ffe9a8', 'center', 800);
   label('M O O N L I T   R O O F T O P   G A R D E N', W / 2, 292, 22, '#9fd8ff', 'center', 700);
   label('Plant by moonlight. Water every bed. Harvest before the aphids feast.', W / 2, 336, 18, '#eef1ff', 'center', 500);
-  label('28 days · 4 seasons · 3 moonlit crops · 1 watering can', W / 2, 366, 15, '#8f97c9', 'center', 600);
+  label('28 days · 4 seasons · 3 moonlit crops · daily market orders', W / 2, 366, 15, '#8f97c9', 'center', 600);
   const pulse = 0.7 + Math.sin(T * 3) * 0.3;
   ctx.fillStyle = 'rgba(255,210,62,' + pulse.toFixed(2) + ')';
   rr(W / 2 - 190, 420, 380, 56, 28); ctx.fill();
@@ -725,7 +808,7 @@ function drawEnd() {
   label('FINAL HARVEST TOTAL', W / 2, 312, 20, '#7ed07a', 'center', 800);
   label(S.harvested + ' CROPS  ·  ' + S.points + ' COINS OF HARVEST VALUE', W / 2, 352, 26, '#ffe9a8', 'center', 800);
   label('Coins in pocket: ' + S.coins, W / 2, 392, 18, '#eef1ff', 'center', 600);
-  label('Best combo x' + S.bestCombo + '   ·   Aphids squashed ' + S.squashed + '   ·   Withered ' + S.withered, W / 2, 424, 16, '#9fb0e8', 'center', 600);
+  label('Best combo x' + S.bestCombo + '   ·   Aphids squashed ' + S.squashed + '   ·   Withered ' + S.withered + '   ·   Orders done ' + S.ordersDone, W / 2, 424, 16, '#9fb0e8', 'center', 600);
   const line = CROP_KEYS.map(k => CROPS[k].name + ' x' + S.harvestCount[k]).join('    ');
   label(line, W / 2, 462, 16, '#eef1ff', 'center', 700);
   label('PRESS R TO GARDEN ANOTHER SEASON', W / 2, 580, 20, '#ffd23e', 'center', 800);
